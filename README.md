@@ -4,7 +4,7 @@ A clean, real-time Flutter messaging app powered by Firebase.
 
 ## 📱 Download Android App (APK)
 
-👉 **[Download udus-chat.apk](https://github.com/udayan0079/Udu-s-Chat/raw/main/udus-chat.apk)**
+👉 **[Download udus-chat.apk (v1.0.1)](https://github.com/udayan0079/Udu-s-Chat/raw/main/udus-chat.apk)**
 
 *(Tap the link above on your Android phone to download and install directly.)*
 
