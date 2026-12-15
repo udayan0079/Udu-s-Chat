@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:intl/intl.dart';
 
+bool _isSigningUpInProgress = false;
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (kIsWeb) {
@@ -98,6 +100,7 @@ class _AuthGateState extends State<AuthGate> {
   }
 
   Future<void> _handleAuth(User? user) async {
+    if (_isSigningUpInProgress) return;
     if (user == null) {
       if (mounted) setState(() { _profile = null; _checking = false; });
       return;
@@ -229,34 +232,39 @@ class _SignInScreenState extends State<SignInScreen> {
           setState(() { _error = 'Unique User ID must be at least 3 characters.'; _loading = false; });
           return;
         }
-        final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(email: email, password: pass);
-        final lower = userId.toLowerCase();
-        final all = await FirebaseFirestore.instance.collection('users').get();
-        final taken = all.docs.any((d) =>
-            d.id != cred.user!.uid &&
-            ((d.data()['displayName'] as String?)?.trim().toLowerCase() == lower));
-        if (taken) {
-          await cred.user!.delete();
-          setState(() { _error = '"$userId" is already taken. Choose another User ID.'; _loading = false; });
-          return;
-        }
-        await FirebaseFirestore.instance.collection('users').doc(cred.user!.uid).set({
-          'uid': cred.user!.uid,
-          'email': email,
-          'phoneNumber': email,
-          'displayName': userId,
-          'displayNameLower': lower,
-          'about': "Hey there! I am using udu's chat.",
-          'isOnline': false,
-          'lastSeenAt': DateTime.now().millisecondsSinceEpoch,
-        }, SetOptions(merge: true));
-        await cred.user!.sendEmailVerification();
-        await FirebaseAuth.instance.signOut();
-        if (mounted) {
-          setState(() {
-            _isSignUp = false;
-            _info = 'Verification link sent to $email! Open your Gmail (check Spam too) & verify, then Log In.';
-          });
+        _isSigningUpInProgress = true;
+        try {
+          final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(email: email, password: pass);
+          final lower = userId.toLowerCase();
+          final all = await FirebaseFirestore.instance.collection('users').get();
+          final taken = all.docs.any((d) =>
+              d.id != cred.user!.uid &&
+              ((d.data()['displayName'] as String?)?.trim().toLowerCase() == lower));
+          if (taken) {
+            await cred.user!.delete();
+            setState(() { _error = '"$userId" is already taken. Choose another User ID.'; _loading = false; });
+            return;
+          }
+          await FirebaseFirestore.instance.collection('users').doc(cred.user!.uid).set({
+            'uid': cred.user!.uid,
+            'email': email,
+            'phoneNumber': email,
+            'displayName': userId,
+            'displayNameLower': lower,
+            'about': "Hey there! I am using udu's chat.",
+            'isOnline': false,
+            'lastSeenAt': DateTime.now().millisecondsSinceEpoch,
+          }, SetOptions(merge: true));
+          await cred.user!.sendEmailVerification();
+          await FirebaseAuth.instance.signOut();
+          if (mounted) {
+            setState(() {
+              _isSignUp = false;
+              _info = 'Verification link sent to $email! Open your Gmail (check Spam too) & verify, then Log In.';
+            });
+          }
+        } finally {
+          _isSigningUpInProgress = false;
         }
       } else {
         final cred = await FirebaseAuth.instance.signInWithEmailAndPassword(email: email, password: pass);
