@@ -6,8 +6,6 @@ import 'package:flutter/material.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:intl/intl.dart';
 
-bool _isSigningUpInProgress = false;
-
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (kIsWeb) {
@@ -100,14 +98,7 @@ class _AuthGateState extends State<AuthGate> {
   }
 
   Future<void> _handleAuth(User? user) async {
-    if (_isSigningUpInProgress) return;
     if (user == null) {
-      if (mounted) setState(() { _profile = null; _checking = false; });
-      return;
-    }
-    final isPasswordUser = user.providerData.any((p) => p.providerId == 'password');
-    if (isPasswordUser && !user.emailVerified) {
-      await FirebaseAuth.instance.signOut();
       if (mounted) setState(() { _profile = null; _checking = false; });
       return;
     }
@@ -204,117 +195,11 @@ class SignInScreen extends StatefulWidget {
 }
 
 class _SignInScreenState extends State<SignInScreen> {
-  final _emailCtrl = TextEditingController();
-  final _passCtrl = TextEditingController();
-  final _idCtrl = TextEditingController();
-  bool _isSignUp = false;
   bool _loading = false;
   String? _error;
-  String? _info;
-
-  Future<void> _submitEmail() async {
-    final email = _emailCtrl.text.trim();
-    final pass = _passCtrl.text;
-    if (!RegExp(r'^[^\s@]+@gmail\.com$', caseSensitive: false).hasMatch(email)) {
-      setState(() => _error = 'Please enter a valid @gmail.com address.');
-      return;
-    }
-    if (pass.length < 6) {
-      setState(() => _error = 'Password must be at least 6 characters.');
-      return;
-    }
-
-    setState(() { _loading = true; _error = null; _info = null; });
-    try {
-      if (_isSignUp) {
-        final userId = _idCtrl.text.trim();
-        if (userId.length < 3) {
-          setState(() { _error = 'Unique User ID must be at least 3 characters.'; _loading = false; });
-          return;
-        }
-        _isSigningUpInProgress = true;
-        try {
-          final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(email: email, password: pass);
-          final lower = userId.toLowerCase();
-          final all = await FirebaseFirestore.instance.collection('users').get();
-          final taken = all.docs.any((d) =>
-              d.id != cred.user!.uid &&
-              ((d.data()['displayName'] as String?)?.trim().toLowerCase() == lower));
-          if (taken) {
-            await cred.user!.delete();
-            setState(() { _error = '"$userId" is already taken. Choose another User ID.'; _loading = false; });
-            return;
-          }
-          await FirebaseFirestore.instance.collection('users').doc(cred.user!.uid).set({
-            'uid': cred.user!.uid,
-            'email': email,
-            'phoneNumber': email,
-            'displayName': userId,
-            'displayNameLower': lower,
-            'about': "Hey there! I am using udu's chat.",
-            'isOnline': false,
-            'lastSeenAt': DateTime.now().millisecondsSinceEpoch,
-          }, SetOptions(merge: true));
-          await cred.user!.sendEmailVerification();
-          await FirebaseAuth.instance.signOut();
-          if (mounted) {
-            setState(() {
-              _isSignUp = false;
-              _info = 'Verification link sent to $email! Open your Gmail (check Spam too) & verify, then Log In.';
-            });
-          }
-        } finally {
-          _isSigningUpInProgress = false;
-        }
-      } else {
-        final cred = await FirebaseAuth.instance.signInWithEmailAndPassword(email: email, password: pass);
-        await cred.user?.reload();
-        final current = FirebaseAuth.instance.currentUser;
-        if (current != null && !current.emailVerified) {
-          await current.sendEmailVerification().catchError((_) {});
-          await FirebaseAuth.instance.signOut();
-          if (mounted) {
-            setState(() => _error = 'Please verify your Gmail first! A new verification link was sent to $email.');
-          }
-          return;
-        }
-      }
-    } on FirebaseAuthException catch (e) {
-      if (mounted) setState(() => _error = e.message ?? 'Authentication failed.');
-    } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  Future<void> _forgotPassword() async {
-    final ctrl = TextEditingController(text: _emailCtrl.text.trim());
-    final sent = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Reset Password'),
-        content: TextField(
-          controller: ctrl,
-          decoration: const InputDecoration(hintText: 'Enter your @gmail.com address'),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, ctrl.text.trim()), child: const Text('Send Link')),
-        ],
-      ),
-    );
-    if (sent == null || sent.isEmpty) return;
-    try {
-      await FirebaseAuth.instance.sendPasswordResetEmail(email: sent);
-      if (mounted) setState(() { _info = 'Password reset link sent to $sent'; _error = null; });
-    } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
-    }
-  }
 
   Future<void> _signInWithGoogle() async {
-    setState(() { _loading = true; _error = null; _info = null; });
+    setState(() { _loading = true; _error = null; });
     try {
       if (kIsWeb) {
         final provider = GoogleAuthProvider()..setCustomParameters({'prompt': 'select_account'});
@@ -341,7 +226,7 @@ class _SignInScreenState extends State<SignInScreen> {
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: Container(
-            padding: const EdgeInsets.all(26),
+            padding: const EdgeInsets.all(28),
             constraints: const BoxConstraints(maxWidth: 400),
             decoration: BoxDecoration(
               color: isDark ? const Color(0xFF1A1D23) : Colors.white,
@@ -361,94 +246,56 @@ class _SignInScreenState extends State<SignInScreen> {
               children: [
                 Center(
                   child: Container(
-                    width: 56,
-                    height: 56,
+                    width: 64,
+                    height: 64,
                     decoration: BoxDecoration(
                       color: const Color(0xFF2563EB),
-                      borderRadius: BorderRadius.circular(16),
+                      borderRadius: BorderRadius.circular(18),
                     ),
-                    child: const Icon(Icons.chat_bubble_rounded, color: Colors.white, size: 28),
+                    child: const Icon(Icons.chat_bubble_rounded, color: Colors.white, size: 32),
                   ),
                 ),
-                const SizedBox(height: 14),
-                Text(
-                  _isSignUp ? 'Create Account' : "Sign in to udu's chat",
+                const SizedBox(height: 16),
+                const Text(
+                  "udu's chat",
                   textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w800),
+                  style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
                 ),
-                const SizedBox(height: 18),
-                if (_isSignUp) ...[
-                  TextField(
-                    controller: _idCtrl,
-                    decoration: InputDecoration(
-                      labelText: 'Unique User ID (e.g. udayan07)',
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                ],
-                TextField(
-                  controller: _emailCtrl,
-                  keyboardType: TextInputType.emailAddress,
-                  decoration: InputDecoration(
-                    labelText: 'Gmail address',
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                const SizedBox(height: 6),
+                Text(
+                  'Continue with your verified Google account to chat.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: isDark ? const Color(0xFF9CA3AF) : const Color(0xFF6B7280),
                   ),
                 ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _passCtrl,
-                  obscureText: true,
-                  decoration: InputDecoration(
-                    labelText: 'Password',
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-                  ),
-                ),
-                if (!_isSignUp)
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton(
-                      onPressed: _forgotPassword,
-                      child: const Text('Forgot Password?', style: TextStyle(fontSize: 12)),
-                    ),
-                  )
-                else
-                  const SizedBox(height: 14),
+                const SizedBox(height: 24),
                 SizedBox(
-                  height: 46,
-                  child: FilledButton(
-                    onPressed: _loading ? null : _submitEmail,
+                  height: 48,
+                  child: FilledButton.icon(
+                    onPressed: _loading ? null : _signInWithGoogle,
                     style: FilledButton.styleFrom(
                       backgroundColor: const Color(0xFF2563EB),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                     ),
-                    child: Text(_loading ? 'Please wait...' : (_isSignUp ? 'Sign Up' : 'Log In'),
-                        style: const TextStyle(fontWeight: FontWeight.w700)),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                const Center(child: Text('or', style: TextStyle(fontSize: 12, color: Colors.grey))),
-                const SizedBox(height: 10),
-                SizedBox(
-                  height: 46,
-                  child: OutlinedButton.icon(
-                    onPressed: _loading ? null : _signInWithGoogle,
-                    style: OutlinedButton.styleFrom(
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    icon: _loading
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          )
+                        : const Icon(Icons.login_rounded),
+                    label: Text(
+                      _loading ? 'Signing in...' : 'Continue with Google',
+                      style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
                     ),
-                    icon: const Icon(Icons.g_mobiledata_rounded, size: 26),
-                    label: const Text('Continue with Google', style: TextStyle(fontWeight: FontWeight.w600)),
                   ),
                 ),
-                const SizedBox(height: 10),
-                TextButton(
-                  onPressed: () => setState(() { _isSignUp = !_isSignUp; _error = null; _info = null; }),
-                  child: Text(_isSignUp ? 'Already have an account? Log In' : "Don't have an account? Sign Up"),
-                ),
-                if (_error != null)
+                if (_error != null) ...[
+                  const SizedBox(height: 12),
                   Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFFDC2626), fontSize: 12)),
-                if (_info != null)
-                  Text(_info!, textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFF10B981), fontSize: 12)),
+                ],
               ],
             ),
           ),
