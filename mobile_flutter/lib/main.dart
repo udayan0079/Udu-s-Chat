@@ -12,7 +12,10 @@ Future<void> main() async {
   if (kIsWeb) {
     await Firebase.initializeApp(
       options: const FirebaseOptions(
-        apiKey: String.fromEnvironment('FIREBASE_API_KEY'),
+        apiKey: String.fromEnvironment(
+          'FIREBASE_API_KEY',
+          defaultValue: 'AIzaSyDdRKRRGEJzh4pv0QA4DriD3pxagIlmlAY',
+        ),
         authDomain: 'udu-s-chat.firebaseapp.com',
         projectId: 'udu-s-chat',
         storageBucket: 'udu-s-chat.firebasestorage.app',
