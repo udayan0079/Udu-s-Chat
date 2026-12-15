@@ -223,14 +223,17 @@ class _SignInScreenState extends State<SignInScreen> {
           setState(() { _error = 'Unique User ID must be at least 3 characters.'; _loading = false; });
           return;
         }
+        final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(email: email, password: pass);
         final lower = userId.toLowerCase();
         final all = await FirebaseFirestore.instance.collection('users').get();
-        final taken = all.docs.any((d) => ((d.data()['displayName'] as String?)?.trim().toLowerCase() == lower));
+        final taken = all.docs.any((d) =>
+            d.id != cred.user!.uid &&
+            ((d.data()['displayName'] as String?)?.trim().toLowerCase() == lower));
         if (taken) {
+          await cred.user!.delete();
           setState(() { _error = '"$userId" is already taken. Choose another User ID.'; _loading = false; });
           return;
         }
-        final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(email: email, password: pass);
         await FirebaseFirestore.instance.collection('users').doc(cred.user!.uid).set({
           'uid': cred.user!.uid,
           'email': email,
