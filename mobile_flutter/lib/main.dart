@@ -663,10 +663,13 @@ class _HomeScreenState extends State<HomeScreen> {
                             return CheckboxListTile(
                               value: selected.contains(uid),
                               title: Text((u['displayName'] as String?) ?? 'Friend'),
-                              onChanged: (v) => setS(() {
-                                if (v == true) selected.add(uid);
-                                else selected.remove(uid);
-                              }),
+                                onChanged: (v) => setS(() {
+                                  if (v == true) {
+                                    selected.add(uid);
+                                  } else {
+                                    selected.remove(uid);
+                                  }
+                                }),
                             );
                           },
                         ),
