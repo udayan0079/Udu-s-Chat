@@ -8,6 +8,10 @@ A clean, real-time Flutter messaging app powered by Firebase Auth & Cloud Firest
 
 *(Tap the link above on your Android phone to download and install directly.)*
 
+## 💻 Source Code
+
+👉 **[View Main App Code (`mobile_flutter/lib/main.dart`)](mobile_flutter/lib/main.dart)**
+
 ## Features
 - **Authentication:** Gmail + Password (Sign Up / Log In / Forgot Password) and **Continue with Google**
 - **Unique User ID:** Search friends by their unique User ID
