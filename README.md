@@ -4,7 +4,7 @@ A clean, real-time Android & cross-platform **Flutter** messaging app powered by
 
 ## 📱 Download Android App (APK)
 
-👉 **[Download udus-chat.apk (v1.0.5)](https://github.com/udayan0079/Udu-s-Chat/raw/main/udus-chat.apk)**
+👉 **[Download udus-chat.apk (v1.0.6)](https://github.com/udayan0079/Udu-s-Chat/raw/main/udus-chat.apk)**
 
 *(Tap the link above on your Android phone to download and install directly. You may need to allow "Install from unknown sources" on first install.)*
 
@@ -72,7 +72,7 @@ Udu-s-Chat/
 │   └── storage.rules                        # Storage security rules
 ├── docs/
 │   └── screenshots.png                      # Combined app UI preview
-└── udus-chat.apk                            # Pre-built release APK (v1.0.5)
+└── udus-chat.apk                            # Pre-built release APK (v1.0.6)
 ```
 
 ### Cloud Firestore Schema

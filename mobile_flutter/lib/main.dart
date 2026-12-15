@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -11,7 +12,7 @@ Future<void> main() async {
   if (kIsWeb) {
     await Firebase.initializeApp(
       options: const FirebaseOptions(
-        apiKey: 'AIzaSyDdRKRRGEJzh4pv0QA4DriD3pxagIlmlAY',
+        apiKey: String.fromEnvironment('FIREBASE_API_KEY'),
         authDomain: 'udu-s-chat.firebaseapp.com',
         projectId: 'udu-s-chat',
         storageBucket: 'udu-s-chat.firebasestorage.app',
@@ -26,6 +27,22 @@ Future<void> main() async {
     );
   }
   runApp(const UdusChatApp());
+}
+
+String _initialOf(String? text) {
+  final t = (text ?? '').trim();
+  return t.isEmpty ? '?' : t[0].toUpperCase();
+}
+
+String _friendlyError(Object e) {
+  final s = e.toString();
+  if (s.contains('canceled') || s.contains('cancelled') || s.contains('popup-closed-by-user')) {
+    return 'Sign-in was cancelled. Tap Continue with Google to try again.';
+  }
+  if (s.contains('network-request-failed') || s.contains('network_error')) {
+    return 'No internet connection. Please check your network and try again.';
+  }
+  return s.replaceAll(RegExp(r'^\[[^\]]+\]\s*'), '').replaceFirst('Exception: ', '');
 }
 
 class UdusChatApp extends StatefulWidget {
@@ -90,28 +107,59 @@ class AuthGate extends StatefulWidget {
 class _AuthGateState extends State<AuthGate> {
   bool _checking = true;
   Map<String, dynamic>? _profile;
+  StreamSubscription<User?>? _authSub;
 
   @override
   void initState() {
     super.initState();
-    FirebaseAuth.instance.authStateChanges().listen(_handleAuth);
+    _authSub = FirebaseAuth.instance.authStateChanges().listen(_handleAuth);
+  }
+
+  @override
+  void dispose() {
+    _authSub?.cancel();
+    super.dispose();
   }
 
   Future<void> _handleAuth(User? user) async {
     if (user == null) {
-      if (mounted) setState(() { _profile = null; _checking = false; });
+      if (mounted) {
+        setState(() {
+          _profile = null;
+          _checking = false;
+        });
+      }
       return;
     }
-    final snap = await FirebaseFirestore.instance.collection('users').doc(user.uid).get();
-    if (snap.exists && (snap.data()?['displayName'] as String?)?.isNotEmpty == true) {
-      final data = {'uid': user.uid, ...snap.data()!};
-      await FirebaseFirestore.instance.collection('users').doc(user.uid).set({
-        'isOnline': true,
-        'lastSeenAt': DateTime.now().millisecondsSinceEpoch,
-      }, SetOptions(merge: true));
-      if (mounted) setState(() { _profile = data; _checking = false; });
-    } else {
-      if (mounted) setState(() { _profile = null; _checking = false; });
+    try {
+      final snap = await FirebaseFirestore.instance.collection('users').doc(user.uid).get();
+      if (snap.exists && (snap.data()?['displayName'] as String?)?.isNotEmpty == true) {
+        final data = {'uid': user.uid, ...snap.data()!};
+        await FirebaseFirestore.instance.collection('users').doc(user.uid).set({
+          'isOnline': true,
+          'lastSeenAt': DateTime.now().millisecondsSinceEpoch,
+        }, SetOptions(merge: true));
+        if (mounted) {
+          setState(() {
+            _profile = data;
+            _checking = false;
+          });
+        }
+      } else {
+        if (mounted) {
+          setState(() {
+            _profile = null;
+            _checking = false;
+          });
+        }
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _profile = null;
+          _checking = false;
+        });
+      }
     }
   }
 
@@ -199,7 +247,10 @@ class _SignInScreenState extends State<SignInScreen> {
   String? _error;
 
   Future<void> _signInWithGoogle() async {
-    setState(() { _loading = true; _error = null; });
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
       if (kIsWeb) {
         final provider = GoogleAuthProvider()..setCustomParameters({'prompt': 'select_account'});
@@ -212,7 +263,7 @@ class _SignInScreenState extends State<SignInScreen> {
         await FirebaseAuth.instance.signInWithCredential(cred);
       }
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted) setState(() => _error = _friendlyError(e));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -221,86 +272,225 @@ class _SignInScreenState extends State<SignInScreen> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final subtleText = isDark ? const Color(0xFF9CA3AF) : const Color(0xFF6B7280);
+
     return Scaffold(
-      body: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: Container(
-            padding: const EdgeInsets.all(28),
-            constraints: const BoxConstraints(maxWidth: 400),
-            decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF1A1D23) : Colors.white,
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: isDark ? const Color(0xFF2A2F3A) : const Color(0xFFE5E7EB)),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.05),
-                  blurRadius: 20,
-                  offset: const Offset(0, 8),
-                ),
-              ],
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Center(
-                  child: Container(
-                    width: 64,
-                    height: 64,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF2563EB),
-                      borderRadius: BorderRadius.circular(18),
+      body: Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: isDark
+                ? [const Color(0xFF161C2E), const Color(0xFF111317)]
+                : [const Color(0xFFEFF6FF), const Color(0xFFF8FAFC)],
+          ),
+        ),
+        child: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 400),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 96,
+                      height: 96,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(28),
+                        boxShadow: [
+                          BoxShadow(
+                            color: const Color(0xFF2563EB).withValues(alpha: 0.22),
+                            blurRadius: 28,
+                            offset: const Offset(0, 12),
+                          ),
+                        ],
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(28),
+                        child: Image.asset('assets/logo.jpg', fit: BoxFit.cover),
+                      ),
                     ),
-                    child: const Icon(Icons.chat_bubble_rounded, color: Colors.white, size: 32),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                const Text(
-                  "udu's chat",
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  'Continue with your verified Google account to chat.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: isDark ? const Color(0xFF9CA3AF) : const Color(0xFF6B7280),
-                  ),
-                ),
-                const SizedBox(height: 24),
-                SizedBox(
-                  height: 48,
-                  child: FilledButton.icon(
-                    onPressed: _loading ? null : _signInWithGoogle,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: const Color(0xFF2563EB),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    const SizedBox(height: 24),
+                    const Text(
+                      "Welcome to udu's chat",
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: -0.6),
                     ),
-                    icon: _loading
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                          )
-                        : const Icon(Icons.login_rounded),
-                    label: Text(
-                      _loading ? 'Signing in...' : 'Continue with Google',
-                      style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Fast, private & friendly messaging with your friends worldwide.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 14, height: 1.4, color: subtleText),
                     ),
-                  ),
+                    const SizedBox(height: 28),
+                    Container(
+                      padding: const EdgeInsets.all(22),
+                      decoration: BoxDecoration(
+                        color: isDark ? const Color(0xFF1A1D23) : Colors.white,
+                        borderRadius: BorderRadius.circular(24),
+                        border: Border.all(color: isDark ? const Color(0xFF2A2F3A) : const Color(0xFFE2E8F0)),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.05),
+                            blurRadius: 24,
+                            offset: const Offset(0, 10),
+                          ),
+                        ],
+                      ),
+                      child: Column(
+                        children: [
+                          _FeatureRow(
+                            icon: Icons.verified_user_rounded,
+                            color: const Color(0xFF2563EB),
+                            title: 'Verified Google Sign-In',
+                            subtitle: 'Real accounts only — zero spam or fake IDs',
+                            subtleColor: subtleText,
+                          ),
+                          const SizedBox(height: 14),
+                          _FeatureRow(
+                            icon: Icons.alternate_email_rounded,
+                            color: const Color(0xFF10B981),
+                            title: 'Unique User ID',
+                            subtitle: 'Find friends quickly & send friend requests',
+                            subtleColor: subtleText,
+                          ),
+                          const SizedBox(height: 14),
+                          _FeatureRow(
+                            icon: Icons.group_rounded,
+                            color: const Color(0xFFF59E0B),
+                            title: 'Friends-Only Groups',
+                            subtitle: 'Real-time chat with Sent, Delivered & Seen',
+                            subtleColor: subtleText,
+                          ),
+                          const SizedBox(height: 22),
+                          SizedBox(
+                            width: double.infinity,
+                            height: 52,
+                            child: ElevatedButton(
+                              onPressed: _loading ? null : _signInWithGoogle,
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF2563EB),
+                                foregroundColor: Colors.white,
+                                elevation: 0,
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                              ),
+                              child: _loading
+                                  ? const Row(
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      children: [
+                                        SizedBox(
+                                          width: 18,
+                                          height: 18,
+                                          child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white),
+                                        ),
+                                        SizedBox(width: 10),
+                                        Text('Signing in...', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                                      ],
+                                    )
+                                  : Row(
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      children: [
+                                        Container(
+                                          width: 26,
+                                          height: 26,
+                                          decoration: const BoxDecoration(
+                                            color: Colors.white,
+                                            shape: BoxShape.circle,
+                                          ),
+                                          alignment: Alignment.center,
+                                          child: const Text(
+                                            'G',
+                                            style: TextStyle(
+                                              color: Color(0xFF2563EB),
+                                              fontWeight: FontWeight.w900,
+                                              fontSize: 16,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 12),
+                                        const Text(
+                                          'Continue with Google',
+                                          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                                        ),
+                                      ],
+                                    ),
+                            ),
+                          ),
+                          if (_error != null) ...[
+                            const SizedBox(height: 14),
+                            Container(
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFEE2E2),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Text(
+                                _error!,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(color: Color(0xFFB91C1C), fontSize: 12, fontWeight: FontWeight.w500),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                    Text(
+                      'No password needed • Instant cloud sync',
+                      style: TextStyle(fontSize: 12, color: subtleText),
+                    ),
+                  ],
                 ),
-                if (_error != null) ...[
-                  const SizedBox(height: 12),
-                  Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFFDC2626), fontSize: 12)),
-                ],
-              ],
+              ),
             ),
           ),
         ),
       ),
+    );
+  }
+}
+
+class _FeatureRow extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final String title;
+  final String subtitle;
+  final Color subtleColor;
+
+  const _FeatureRow({
+    required this.icon,
+    required this.color,
+    required this.title,
+    required this.subtitle,
+    required this.subtleColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Container(
+          width: 40,
+          height: 40,
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Icon(icon, color: color, size: 20),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+              Text(subtitle, style: TextStyle(fontSize: 12, color: subtleColor)),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }
@@ -326,13 +516,23 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     _nameCtrl = TextEditingController(text: widget.user.displayName ?? '');
   }
 
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _aboutCtrl.dispose();
+    super.dispose();
+  }
+
   Future<void> _save() async {
     final name = _nameCtrl.text.trim();
     if (name.length < 3) {
       setState(() => _error = 'Please enter a unique User ID (min 3 characters).');
       return;
     }
-    setState(() { _saving = true; _error = null; });
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
     try {
       final lower = name.toLowerCase();
       final all = await FirebaseFirestore.instance.collection('users').get();
@@ -340,7 +540,10 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
           d.id != widget.user.uid &&
           ((d.data()['displayName'] as String?)?.trim().toLowerCase() == lower));
       if (taken) {
-        setState(() { _error = '"$name" is already taken. Choose another.'; _saving = false; });
+        setState(() {
+          _error = '"$name" is already taken. Choose another.';
+          _saving = false;
+        });
         return;
       }
       final profile = {
@@ -356,7 +559,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
       await FirebaseFirestore.instance.collection('users').doc(widget.user.uid).set(profile, SetOptions(merge: true));
       widget.onDone(profile);
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted) setState(() => _error = _friendlyError(e));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -366,61 +569,63 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       body: Center(
-        child: Container(
-          margin: const EdgeInsets.all(24),
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
-          constraints: const BoxConstraints(maxWidth: 400),
-          decoration: BoxDecoration(
-            color: Theme.of(context).cardColor,
-            borderRadius: BorderRadius.circular(24),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text('Choose Unique User ID', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 6),
-              const Text('Friends can search and send you friend requests with this ID.', style: TextStyle(fontSize: 13)),
-              const SizedBox(height: 16),
-              TextField(
-                controller: _nameCtrl,
-                decoration: InputDecoration(
-                  labelText: 'Unique User ID',
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _aboutCtrl,
-                decoration: InputDecoration(
-                  labelText: 'About',
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-                ),
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: 10),
-                Text(_error!, style: const TextStyle(color: Color(0xFFDC2626), fontSize: 12)),
-              ],
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  OutlinedButton(
-                    onPressed: () async {
-                      if (!kIsWeb) await GoogleSignIn.instance.signOut();
-                      await FirebaseAuth.instance.signOut();
-                    },
-                    child: const Text('Back'),
+          child: Container(
+            padding: const EdgeInsets.all(24),
+            constraints: const BoxConstraints(maxWidth: 400),
+            decoration: BoxDecoration(
+              color: Theme.of(context).cardColor,
+              borderRadius: BorderRadius.circular(24),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('Choose Unique User ID', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 6),
+                const Text('Friends can search and send you friend requests with this ID.', style: TextStyle(fontSize: 13)),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: _nameCtrl,
+                  decoration: InputDecoration(
+                    labelText: 'Unique User ID',
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: FilledButton(
-                      onPressed: _saving ? null : _save,
-                      child: Text(_saving ? 'Saving...' : 'Start Chatting'),
-                    ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _aboutCtrl,
+                  decoration: InputDecoration(
+                    labelText: 'About',
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
                   ),
+                ),
+                if (_error != null) ...[
+                  const SizedBox(height: 10),
+                  Text(_error!, style: const TextStyle(color: Color(0xFFDC2626), fontSize: 12)),
                 ],
-              ),
-            ],
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    OutlinedButton(
+                      onPressed: () async {
+                        if (!kIsWeb) await GoogleSignIn.instance.signOut();
+                        await FirebaseAuth.instance.signOut();
+                      },
+                      child: const Text('Back'),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: FilledButton(
+                        onPressed: _saving ? null : _save,
+                        child: Text(_saving ? 'Saving...' : 'Start Chatting'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -447,18 +652,13 @@ class _HomeScreenState extends State<HomeScreen> {
     return colors[index % colors.length];
   }
 
-  Future<void> _openDirectChat(Map<String, dynamic> other) async {
+  Future<void> _openDirectChat(Map<String, dynamic> other, Set<String> existingChatIds) async {
     final myUid = widget.currentUser['uid'] as String;
     final otherUid = other['uid'] as String;
     final ids = [myUid, otherUid]..sort();
     final chatId = ids.join('_');
 
-    final existing = await FirebaseFirestore.instance
-        .collection('chats')
-        .where('participantIds', arrayContains: myUid)
-        .get();
-    final hasChat = existing.docs.any((d) => d.id == chatId);
-    if (!hasChat) {
+    if (!existingChatIds.contains(chatId)) {
       await FirebaseFirestore.instance.collection('chats').doc(chatId).set({
         'type': 'DIRECT',
         'participantIds': [myUid, otherUid],
@@ -476,7 +676,7 @@ class _HomeScreenState extends State<HomeScreen> {
         'lastMessageType': 'TEXT',
         'lastMessageStatus': 'SENT',
         'lastMessageTime': DateTime.now().millisecondsSinceEpoch,
-      });
+      }, SetOptions(merge: true));
     }
     if (!mounted) return;
     Navigator.push(
@@ -487,6 +687,7 @@ class _HomeScreenState extends State<HomeScreen> {
           chatTitle: (other['displayName'] as String?) ?? 'Chat',
           isGroup: false,
           currentUser: widget.currentUser,
+          existingChatIds: existingChatIds,
         ),
       ),
     );
@@ -514,7 +715,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  void _showCreateGroupDialog(List<Map<String, dynamic>> friends) {
+  void _showCreateGroupDialog(List<Map<String, dynamic>> friends, Set<String> existingChatIds) {
     final titleCtrl = TextEditingController();
     final selected = <String>{};
     showDialog(
@@ -538,13 +739,13 @@ class _HomeScreenState extends State<HomeScreen> {
                         SizedBox(
                           height: 180,
                           child: ListView.builder(
-                          itemCount: friends.length,
-                          itemBuilder: (_, i) {
-                            final u = friends[i];
-                            final uid = u['uid'] as String;
-                            return CheckboxListTile(
-                              value: selected.contains(uid),
-                              title: Text((u['displayName'] as String?) ?? 'Friend'),
+                            itemCount: friends.length,
+                            itemBuilder: (_, i) {
+                              final u = friends[i];
+                              final uid = u['uid'] as String;
+                              return CheckboxListTile(
+                                value: selected.contains(uid),
+                                title: Text((u['displayName'] as String?) ?? 'Friend'),
                                 onChanged: (v) => setS(() {
                                   if (v == true) {
                                     selected.add(uid);
@@ -552,12 +753,12 @@ class _HomeScreenState extends State<HomeScreen> {
                                     selected.remove(uid);
                                   }
                                 }),
-                            );
-                          },
+                              );
+                            },
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
+                      ],
+                    ),
             ),
           ),
           actions: [
@@ -590,6 +791,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         chatTitle: title,
                         isGroup: true,
                         currentUser: widget.currentUser,
+                        existingChatIds: existingChatIds,
                       ),
                     ),
                   );
@@ -599,7 +801,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         ),
       ),
-    );
+    ).then((_) => titleCtrl.dispose());
   }
 
   @override
@@ -622,80 +824,86 @@ class _HomeScreenState extends State<HomeScreen> {
             .where((r) => r['status'] == 'ACCEPTED')
             .map((r) => r['fromUid'] == myUid ? r['toUid'] as String : r['fromUid'] as String)
             .toSet();
+        final pendingSentUids = reqDocs
+            .where((r) => r['status'] == 'PENDING' && r['fromUid'] == myUid)
+            .map((r) => r['toUid'] as String)
+            .toSet();
         final incomingPending = reqDocs.where((r) => r['status'] == 'PENDING' && r['toUid'] == myUid).toList();
+        final incomingSenderUids = incomingPending.map((r) => r['fromUid'] as String).toSet();
 
-        return Scaffold(
-          appBar: AppBar(
-            title: Text(
-              _tabIndex == 0 ? "udu's chat" : (_tabIndex == 1 ? 'Friends' : 'Settings'),
-              style: const TextStyle(fontWeight: FontWeight.w800),
-            ),
-            backgroundColor: Colors.transparent,
-            elevation: 0,
-            actions: _tabIndex == 0
-                ? [
-                    StreamBuilder<QuerySnapshot>(
-                      stream: FirebaseFirestore.instance.collection('users').snapshots(),
-                      builder: (_, snap) {
-                        final friends = (snap.data?.docs ?? [])
-                            .map((d) => {'uid': d.id, ...d.data() as Map<String, dynamic>})
-                            .where((u) => friendUids.contains(u['uid']))
-                            .toList();
-                        return IconButton(
-                          icon: const Icon(Icons.group_add_rounded),
-                          tooltip: 'New Group (Friends)',
-                          onPressed: () => _showCreateGroupDialog(friends),
-                        );
-                      },
-                    ),
-                  ]
-                : null,
-          ),
-          body: _tabIndex == 0
-              ? Column(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                      child: TextField(
-                        onChanged: (v) => setState(() => _search = v.trim().toLowerCase()),
-                        decoration: InputDecoration(
-                          hintText: 'Search chats or User ID...',
-                          prefixIcon: const Icon(Icons.search_rounded),
-                          filled: true,
-                          fillColor: cardColor,
-                          contentPadding: const EdgeInsets.symmetric(vertical: 0, horizontal: 16),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(24),
-                            borderSide: BorderSide(color: borderColor),
-                          ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(24),
-                            borderSide: BorderSide(color: borderColor),
+        return StreamBuilder<QuerySnapshot>(
+          stream: FirebaseFirestore.instance
+              .collection('chats')
+              .where('participantIds', arrayContains: myUid)
+              .snapshots(),
+          builder: (_, chatSnap) {
+            final chats = (chatSnap.data?.docs ?? [])
+                .map((d) => {'id': d.id, ...d.data() as Map<String, dynamic>})
+                .toList()
+              ..sort((a, b) => ((b['lastMessageTime'] ?? 0) as int)
+                  .compareTo((a['lastMessageTime'] ?? 0) as int));
+            final existingChatIds = chats.map((c) => c['id'] as String).toSet();
+
+            return Scaffold(
+              appBar: AppBar(
+                title: Text(
+                  _tabIndex == 0 ? "udu's chat" : (_tabIndex == 1 ? 'Friends' : 'Settings'),
+                  style: const TextStyle(fontWeight: FontWeight.w800),
+                ),
+                backgroundColor: Colors.transparent,
+                elevation: 0,
+                actions: _tabIndex == 0
+                    ? [
+                        StreamBuilder<QuerySnapshot>(
+                          stream: FirebaseFirestore.instance.collection('users').snapshots(),
+                          builder: (_, snap) {
+                            final friends = (snap.data?.docs ?? [])
+                                .map((d) => {'uid': d.id, ...d.data() as Map<String, dynamic>})
+                                .where((u) => friendUids.contains(u['uid']))
+                                .toList();
+                            return IconButton(
+                              icon: const Icon(Icons.group_add_rounded),
+                              tooltip: 'New Group (Friends)',
+                              onPressed: () => _showCreateGroupDialog(friends, existingChatIds),
+                            );
+                          },
+                        ),
+                      ]
+                    : null,
+              ),
+              body: _tabIndex == 0
+                  ? Column(
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                          child: TextField(
+                            onChanged: (v) => setState(() => _search = v.trim().toLowerCase()),
+                            decoration: InputDecoration(
+                              hintText: 'Search chats or User ID...',
+                              prefixIcon: const Icon(Icons.search_rounded),
+                              filled: true,
+                              fillColor: cardColor,
+                              contentPadding: const EdgeInsets.symmetric(vertical: 0, horizontal: 16),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(24),
+                                borderSide: BorderSide(color: borderColor),
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(24),
+                                borderSide: BorderSide(color: borderColor),
+                              ),
+                            ),
                           ),
                         ),
-                      ),
-                    ),
-                    Expanded(
-                      child: StreamBuilder<QuerySnapshot>(
-                        stream: FirebaseFirestore.instance
-                            .collection('chats')
-                            .where('participantIds', arrayContains: myUid)
-                            .snapshots(),
-                        builder: (_, chatSnap) {
-                          final chats = (chatSnap.data?.docs ?? [])
-                              .map((d) => {'id': d.id, ...d.data() as Map<String, dynamic>})
-                              .toList()
-                            ..sort((a, b) => ((b['lastMessageTime'] ?? 0) as int)
-                                .compareTo((a['lastMessageTime'] ?? 0) as int));
-
-                          final filteredChats = chats.where((c) {
-                            final title = _chatTitle(c, myUid).toLowerCase();
-                            return _search.isEmpty || title.contains(_search);
-                          }).toList();
-
-                          return StreamBuilder<QuerySnapshot>(
+                        Expanded(
+                          child: StreamBuilder<QuerySnapshot>(
                             stream: FirebaseFirestore.instance.collection('users').snapshots(),
                             builder: (_, userSnap) {
+                              final filteredChats = chats.where((c) {
+                                final title = _chatTitle(c, myUid).toLowerCase();
+                                return _search.isEmpty || title.contains(_search);
+                              }).toList();
+
                               final matchingUsers = _search.isEmpty
                                   ? <Map<String, dynamic>>[]
                                   : (userSnap.data?.docs ?? [])
@@ -733,7 +941,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                           backgroundColor: _avatarColor(i),
                                           child: isGroup
                                               ? const Icon(Icons.group_rounded, color: Colors.white)
-                                              : Text(title[0].toUpperCase(),
+                                              : Text(_initialOf(title),
                                                   style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
                                         ),
                                         title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
@@ -748,6 +956,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                               chatTitle: title,
                                               isGroup: isGroup,
                                               currentUser: widget.currentUser,
+                                              existingChatIds: existingChatIds,
                                             ),
                                           ),
                                         ),
@@ -761,8 +970,36 @@ class _HomeScreenState extends State<HomeScreen> {
                                           style: TextStyle(color: Color(0xFF2563EB), fontWeight: FontWeight.w700, fontSize: 12)),
                                     ),
                                     ...matchingUsers.map((u) {
+                                      final uid = u['uid'] as String;
                                       final name = (u['displayName'] as String?) ?? 'User';
-                                      final isFriend = friendUids.contains(u['uid']);
+                                      final isFriend = friendUids.contains(uid);
+                                      final isPendingSent = pendingSentUids.contains(uid);
+                                      final isIncoming = incomingSenderUids.contains(uid);
+
+                                      Widget trailing;
+                                      if (isFriend) {
+                                        trailing = const Icon(Icons.check_circle_rounded, color: Color(0xFF10B981));
+                                      } else if (isPendingSent) {
+                                        trailing = const Chip(label: Text('Sent', style: TextStyle(fontSize: 11)));
+                                      } else if (isIncoming) {
+                                        trailing = TextButton(
+                                          onPressed: () {
+                                            final ids = [myUid, uid]..sort();
+                                            FirebaseFirestore.instance
+                                                .collection('friend_requests')
+                                                .doc(ids.join('_'))
+                                                .update({'status': 'ACCEPTED'});
+                                          },
+                                          child: const Text('Accept'),
+                                        );
+                                      } else {
+                                        trailing = IconButton(
+                                          icon: const Icon(Icons.person_add_rounded, color: Color(0xFF2563EB)),
+                                          tooltip: 'Send Friend Request',
+                                          onPressed: () => _sendFriendRequest(u),
+                                        );
+                                      }
+
                                       return Container(
                                         margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                                         decoration: BoxDecoration(
@@ -773,18 +1010,12 @@ class _HomeScreenState extends State<HomeScreen> {
                                         child: ListTile(
                                           leading: CircleAvatar(
                                             backgroundColor: const Color(0xFF2563EB),
-                                            child: Text(name[0].toUpperCase(), style: const TextStyle(color: Colors.white)),
+                                            child: Text(_initialOf(name), style: const TextStyle(color: Colors.white)),
                                           ),
                                           title: Text(name, style: const TextStyle(fontWeight: FontWeight.w600)),
                                           subtitle: Text(isFriend ? 'Friend' : 'Tap to message'),
-                                          trailing: isFriend
-                                              ? const Icon(Icons.check_circle_rounded, color: Color(0xFF10B981))
-                                              : IconButton(
-                                                  icon: const Icon(Icons.person_add_rounded, color: Color(0xFF2563EB)),
-                                                  tooltip: 'Send Friend Request',
-                                                  onPressed: () => _sendFriendRequest(u),
-                                                ),
-                                          onTap: () => _openDirectChat(u),
+                                          trailing: trailing,
+                                          onTap: () => _openDirectChat(u, existingChatIds),
                                         ),
                                       );
                                     }),
@@ -792,191 +1023,196 @@ class _HomeScreenState extends State<HomeScreen> {
                                 ],
                               );
                             },
-                          );
-                        },
-                      ),
-                    ),
-                  ],
-                )
-              : _tabIndex == 1
-                  ? ListView(
-                      padding: const EdgeInsets.all(14),
-                      children: [
-                        if (incomingPending.isNotEmpty) ...[
-                          const Text('Friend Requests', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                          const SizedBox(height: 8),
-                          ...incomingPending.map((r) => Container(
-                                margin: const EdgeInsets.only(bottom: 8),
-                                decoration: BoxDecoration(
-                                  color: cardColor,
-                                  borderRadius: BorderRadius.circular(18),
-                                  border: Border.all(color: borderColor),
-                                ),
-                                child: ListTile(
-                                  title: Text((r['fromName'] as String?) ?? 'User',
-                                      style: const TextStyle(fontWeight: FontWeight.w700)),
-                                  subtitle: const Text('Wants to be your friend'),
-                                  trailing: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      IconButton(
-                                        icon: const Icon(Icons.close_rounded, color: Colors.red),
-                                        onPressed: () => FirebaseFirestore.instance
-                                            .collection('friend_requests')
-                                            .doc(r['id'] as String)
-                                            .delete(),
-                                      ),
-                                      IconButton(
-                                        icon: const Icon(Icons.check_rounded, color: Color(0xFF10B981)),
-                                        onPressed: () => FirebaseFirestore.instance
-                                            .collection('friend_requests')
-                                            .doc(r['id'] as String)
-                                            .update({'status': 'ACCEPTED'}),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              )),
-                          const SizedBox(height: 16),
-                        ],
-                        const Text('My Friends', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                        const SizedBox(height: 8),
-                        StreamBuilder<QuerySnapshot>(
-                          stream: FirebaseFirestore.instance.collection('users').snapshots(),
-                          builder: (_, snap) {
-                            final friends = (snap.data?.docs ?? [])
-                                .map((d) => {'uid': d.id, ...d.data() as Map<String, dynamic>})
-                                .where((u) => friendUids.contains(u['uid']))
-                                .toList();
-                            if (friends.isEmpty) {
-                              return const Padding(
-                                padding: EdgeInsets.all(20),
-                                child: Text('No friends yet. Search a User ID on Chats tab to send a friend request!'),
-                              );
-                            }
-                            return Column(
-                              children: friends.map((u) {
-                                final name = (u['displayName'] as String?) ?? 'Friend';
-                                return Container(
-                                  margin: const EdgeInsets.only(bottom: 8),
-                                  decoration: BoxDecoration(
-                                    color: cardColor,
-                                    borderRadius: BorderRadius.circular(18),
-                                    border: Border.all(color: borderColor),
-                                  ),
-                                  child: ListTile(
-                                    leading: CircleAvatar(
-                                      backgroundColor: const Color(0xFF10B981),
-                                      child: Text(name[0].toUpperCase(), style: const TextStyle(color: Colors.white)),
-                                    ),
-                                    title: Text(name, style: const TextStyle(fontWeight: FontWeight.w700)),
-                                    subtitle: Text((u['about'] as String?) ?? ''),
-                                    trailing: IconButton(
-                                      icon: const Icon(Icons.person_remove_rounded, color: Color(0xFFDC2626)),
-                                      tooltip: 'Unfriend',
-                                      onPressed: () async {
-                                        final ok = await showDialog<bool>(
-                                          context: context,
-                                          builder: (ctx) => AlertDialog(
-                                            title: const Text('Unfriend?'),
-                                            content: Text('Remove $name from your friends?'),
-                                            actions: [
-                                              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('No')),
-                                              FilledButton(
-                                                style: FilledButton.styleFrom(backgroundColor: const Color(0xFFDC2626)),
-                                                onPressed: () => Navigator.pop(ctx, true),
-                                                child: const Text('Unfriend'),
-                                              ),
-                                            ],
-                                          ),
-                                        );
-                                        if (ok == true) {
-                                          final ids = [myUid, u['uid'] as String]..sort();
-                                          await FirebaseFirestore.instance
-                                              .collection('friend_requests')
-                                              .doc(ids.join('_'))
-                                              .delete();
-                                        }
-                                      },
-                                    ),
-                                    onTap: () => _openDirectChat(u),
-                                  ),
-                                );
-                              }).toList(),
-                            );
-                          },
+                          ),
                         ),
                       ],
                     )
-                  : ListView(
-                      padding: const EdgeInsets.all(16),
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            color: cardColor,
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(color: borderColor),
-                          ),
-                          child: Row(
-                            children: [
-                              CircleAvatar(
-                                radius: 28,
-                                backgroundColor: const Color(0xFF2563EB),
-                                child: Text(
-                                  ((widget.currentUser['displayName'] as String?) ?? 'U')[0].toUpperCase(),
-                                  style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold),
-                                ),
-                              ),
-                              const SizedBox(width: 14),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text((widget.currentUser['displayName'] as String?) ?? '',
-                                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-                                    Text((widget.currentUser['email'] as String?) ?? '', style: const TextStyle(fontSize: 12)),
-                                    Text((widget.currentUser['about'] as String?) ?? '', style: const TextStyle(fontSize: 12)),
-                                  ],
-                                ),
-                              ),
+                  : _tabIndex == 1
+                      ? ListView(
+                          padding: const EdgeInsets.all(14),
+                          children: [
+                            if (incomingPending.isNotEmpty) ...[
+                              const Text('Friend Requests', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                              const SizedBox(height: 8),
+                              ...incomingPending.map((r) => Container(
+                                    margin: const EdgeInsets.only(bottom: 8),
+                                    decoration: BoxDecoration(
+                                      color: cardColor,
+                                      borderRadius: BorderRadius.circular(18),
+                                      border: Border.all(color: borderColor),
+                                    ),
+                                    child: ListTile(
+                                      title: Text((r['fromName'] as String?) ?? 'User',
+                                          style: const TextStyle(fontWeight: FontWeight.w700)),
+                                      subtitle: const Text('Wants to be your friend'),
+                                      trailing: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          IconButton(
+                                            icon: const Icon(Icons.close_rounded, color: Colors.red),
+                                            onPressed: () => FirebaseFirestore.instance
+                                                .collection('friend_requests')
+                                                .doc(r['id'] as String)
+                                                .delete(),
+                                          ),
+                                          IconButton(
+                                            icon: const Icon(Icons.check_rounded, color: Color(0xFF10B981)),
+                                            onPressed: () => FirebaseFirestore.instance
+                                                .collection('friend_requests')
+                                                .doc(r['id'] as String)
+                                                .update({'status': 'ACCEPTED'}),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  )),
+                              const SizedBox(height: 16),
                             ],
-                          ),
+                            const Text('My Friends', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                            const SizedBox(height: 8),
+                            StreamBuilder<QuerySnapshot>(
+                              stream: FirebaseFirestore.instance.collection('users').snapshots(),
+                              builder: (_, snap) {
+                                final friends = (snap.data?.docs ?? [])
+                                    .map((d) => {'uid': d.id, ...d.data() as Map<String, dynamic>})
+                                    .where((u) => friendUids.contains(u['uid']))
+                                    .toList();
+                                if (friends.isEmpty) {
+                                  return const Padding(
+                                    padding: EdgeInsets.all(20),
+                                    child: Text('No friends yet. Search a User ID on Chats tab to send a friend request!'),
+                                  );
+                                }
+                                return Column(
+                                  children: friends.map((u) {
+                                    final name = (u['displayName'] as String?) ?? 'Friend';
+                                    return Container(
+                                      margin: const EdgeInsets.only(bottom: 8),
+                                      decoration: BoxDecoration(
+                                        color: cardColor,
+                                        borderRadius: BorderRadius.circular(18),
+                                        border: Border.all(color: borderColor),
+                                      ),
+                                      child: ListTile(
+                                        leading: CircleAvatar(
+                                          backgroundColor: const Color(0xFF10B981),
+                                          child: Text(_initialOf(name), style: const TextStyle(color: Colors.white)),
+                                        ),
+                                        title: Text(name, style: const TextStyle(fontWeight: FontWeight.w700)),
+                                        subtitle: Text((u['about'] as String?) ?? ''),
+                                        trailing: IconButton(
+                                          icon: const Icon(Icons.person_remove_rounded, color: Color(0xFFDC2626)),
+                                          tooltip: 'Unfriend',
+                                          onPressed: () async {
+                                            final ok = await showDialog<bool>(
+                                              context: context,
+                                              builder: (ctx) => AlertDialog(
+                                                title: const Text('Unfriend?'),
+                                                content: Text('Remove $name from your friends?'),
+                                                actions: [
+                                                  TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('No')),
+                                                  FilledButton(
+                                                    style: FilledButton.styleFrom(backgroundColor: const Color(0xFFDC2626)),
+                                                    onPressed: () => Navigator.pop(ctx, true),
+                                                    child: const Text('Unfriend'),
+                                                  ),
+                                                ],
+                                              ),
+                                            );
+                                            if (ok == true) {
+                                              final ids = [myUid, u['uid'] as String]..sort();
+                                              await FirebaseFirestore.instance
+                                                  .collection('friend_requests')
+                                                  .doc(ids.join('_'))
+                                                  .delete();
+                                            }
+                                          },
+                                        ),
+                                        onTap: () => _openDirectChat(u, existingChatIds),
+                                      ),
+                                    );
+                                  }).toList(),
+                                );
+                              },
+                            ),
+                          ],
+                        )
+                      : ListView(
+                          padding: const EdgeInsets.all(16),
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(16),
+                              decoration: BoxDecoration(
+                                color: cardColor,
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(color: borderColor),
+                              ),
+                              child: Row(
+                                children: [
+                                  CircleAvatar(
+                                    radius: 28,
+                                    backgroundColor: const Color(0xFF2563EB),
+                                    child: Text(
+                                      _initialOf(widget.currentUser['displayName'] as String?),
+                                      style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 14),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text((widget.currentUser['displayName'] as String?) ?? '',
+                                            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                                        Text((widget.currentUser['email'] as String?) ?? '', style: const TextStyle(fontSize: 12)),
+                                        Text((widget.currentUser['about'] as String?) ?? '', style: const TextStyle(fontSize: 12)),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+                            SwitchListTile(
+                              title: const Text('Dark Mode'),
+                              value: widget.isDark,
+                              onChanged: widget.onToggleTheme,
+                            ),
+                            const SizedBox(height: 16),
+                            FilledButton.tonal(
+                              onPressed: () async {
+                                await FirebaseFirestore.instance
+                                    .collection('users')
+                                    .doc(myUid)
+                                    .set({'isOnline': false, 'lastSeenAt': DateTime.now().millisecondsSinceEpoch}, SetOptions(merge: true))
+                                    .catchError((_) {});
+                                if (!kIsWeb) await GoogleSignIn.instance.signOut();
+                                await FirebaseAuth.instance.signOut();
+                              },
+                              style: FilledButton.styleFrom(backgroundColor: const Color(0xFFFEE2E2)),
+                              child: const Text('Sign Out', style: TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.w700)),
+                            ),
+                          ],
                         ),
-                        const SizedBox(height: 16),
-                        SwitchListTile(
-                          title: const Text('Dark Mode'),
-                          value: widget.isDark,
-                          onChanged: widget.onToggleTheme,
-                        ),
-                        const SizedBox(height: 16),
-                        FilledButton.tonal(
-                          onPressed: () async {
-                            if (!kIsWeb) await GoogleSignIn.instance.signOut();
-                            await FirebaseAuth.instance.signOut();
-                          },
-                          style: FilledButton.styleFrom(backgroundColor: const Color(0xFFFEE2E2)),
-                          child: const Text('Sign Out', style: TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.w700)),
-                        ),
-                      ],
+              bottomNavigationBar: NavigationBar(
+                selectedIndex: _tabIndex,
+                onDestinationSelected: (i) => setState(() => _tabIndex = i),
+                destinations: [
+                  const NavigationDestination(icon: Icon(Icons.chat_bubble_outline_rounded), selectedIcon: Icon(Icons.chat_bubble_rounded), label: 'Chats'),
+                  NavigationDestination(
+                    icon: Badge(
+                      isLabelVisible: incomingPending.isNotEmpty,
+                      label: Text('${incomingPending.length}'),
+                      child: const Icon(Icons.people_outline_rounded),
                     ),
-          bottomNavigationBar: NavigationBar(
-            selectedIndex: _tabIndex,
-            onDestinationSelected: (i) => setState(() => _tabIndex = i),
-            destinations: [
-              const NavigationDestination(icon: Icon(Icons.chat_bubble_outline_rounded), selectedIcon: Icon(Icons.chat_bubble_rounded), label: 'Chats'),
-              NavigationDestination(
-                icon: Badge(
-                  isLabelVisible: incomingPending.isNotEmpty,
-                  label: Text('${incomingPending.length}'),
-                  child: const Icon(Icons.people_outline_rounded),
-                ),
-                selectedIcon: const Icon(Icons.people_rounded),
-                label: 'Friends',
+                    selectedIcon: const Icon(Icons.people_rounded),
+                    label: 'Friends',
+                  ),
+                  const NavigationDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings_rounded), label: 'Settings'),
+                ],
               ),
-              const NavigationDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings_rounded), label: 'Settings'),
-            ],
-          ),
+            );
+          },
         );
       },
     );
@@ -996,12 +1232,14 @@ class ChatScreen extends StatefulWidget {
   final String chatTitle;
   final bool isGroup;
   final Map<String, dynamic> currentUser;
+  final Set<String> existingChatIds;
   const ChatScreen({
     super.key,
     required this.chatId,
     required this.chatTitle,
     required this.isGroup,
     required this.currentUser,
+    required this.existingChatIds,
   });
 
   @override
@@ -1010,53 +1248,180 @@ class ChatScreen extends StatefulWidget {
 
 class _ChatScreenState extends State<ChatScreen> {
   final _msgCtrl = TextEditingController();
+  final _scrollCtrl = ScrollController();
   Map<String, dynamic>? _replyTo;
   bool _showEmoji = false;
 
   static const _emojis = [
-    '😀','😂','🤣','😊','😍','🥰','😘','😎','🥳','🥺','😢','😭','😡','🤯','🤔','👍','👎','❤️','🔥','🎉',
-    '🙏','👏','🙌','🤝','✌️','💐','🌹','☕','🚀','✨'
+    '😀','😃','😄','😁','😆','😅','😂','🤣','😊','😇','😉','😌','😍','🥰','😘','😋',
+    '😎','🤩','🥳','🥺','😢','😭','😤','😠','🤯','😳','🤔','🤭','😴','🤮','🤒','🤕',
+    '❤️','🧡','💛','💚','💙','💜','🖤','🤍','💔','🔥','✨','🎉','💯','👍','👎','👏',
+    '🙌','🤝','🙏','✌️','🤞','👌','👋','💪','🫶','💐','🌹','☕','🍕','🎂','🚀','🌟',
   ];
+
+  @override
+  void dispose() {
+    _msgCtrl.dispose();
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
 
   Future<void> _send() async {
     final text = _msgCtrl.text.trim();
     if (text.isEmpty) return;
     _msgCtrl.clear();
     final reply = _replyTo;
-    setState(() { _replyTo = null; _showEmoji = false; });
+    setState(() {
+      _replyTo = null;
+      _showEmoji = false;
+    });
 
     final msgId = DateTime.now().microsecondsSinceEpoch.toString();
     final now = DateTime.now().millisecondsSinceEpoch;
     final myUid = widget.currentUser['uid'] as String;
 
-    await FirebaseFirestore.instance
-        .collection('chats')
-        .doc(widget.chatId)
-        .collection('messages')
-        .doc(msgId)
-        .set({
-      'id': msgId,
-      'chatId': widget.chatId,
-      'senderId': myUid,
-      'senderName': widget.currentUser['displayName'] ?? 'User',
-      'senderPhone': widget.currentUser['email'] ?? '',
-      'type': 'TEXT',
-      'text': text,
-      'replyToMessageId': reply?['id'],
-      'replyToSenderName': reply?['senderName'],
-      'replyToPreview': reply?['text'],
-      'deletedFor': <String>[],
-      'status': 'SENT',
-      'createdAt': now,
-    });
+    try {
+      await FirebaseFirestore.instance
+          .collection('chats')
+          .doc(widget.chatId)
+          .collection('messages')
+          .doc(msgId)
+          .set({
+        'id': msgId,
+        'chatId': widget.chatId,
+        'senderId': myUid,
+        'senderName': widget.currentUser['displayName'] ?? 'User',
+        'senderPhone': widget.currentUser['email'] ?? '',
+        'type': 'TEXT',
+        'text': text,
+        'replyToMessageId': reply?['id'],
+        'replyToSenderName': reply?['senderName'],
+        'replyToPreview': reply?['text'],
+        'deletedFor': <String>[],
+        'status': 'SENT',
+        'createdAt': now,
+      });
 
-    await FirebaseFirestore.instance.collection('chats').doc(widget.chatId).update({
-      'lastMessagePreview': text,
-      'lastMessageSenderId': myUid,
-      'lastMessageType': 'TEXT',
-      'lastMessageStatus': 'SENT',
-      'lastMessageTime': now,
-    });
+      await FirebaseFirestore.instance.collection('chats').doc(widget.chatId).update({
+        'lastMessagePreview': text,
+        'lastMessageSenderId': myUid,
+        'lastMessageType': 'TEXT',
+        'lastMessageStatus': 'SENT',
+        'lastMessageTime': now,
+      });
+
+      if (_scrollCtrl.hasClients) {
+        _scrollCtrl.animateTo(
+          _scrollCtrl.position.maxScrollExtent + 100,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to send: ${_friendlyError(e)}')),
+        );
+      }
+    }
+  }
+
+  Future<void> _showChatInfoModal() async {
+    final myUid = widget.currentUser['uid'] as String;
+    final chatDoc = await FirebaseFirestore.instance.collection('chats').doc(widget.chatId).get();
+    final chat = chatDoc.data() ?? {};
+    final memberIds = List<String>.from(chat['participantIds'] ?? []);
+    final admins = List<String>.from(chat['adminIds'] ?? []);
+    final usersSnap = await FirebaseFirestore.instance.collection('users').get();
+    final userMap = {for (final d in usersSnap.docs) d.id: {'uid': d.id, ...d.data()}};
+
+    if (!mounted) return;
+    if (widget.isGroup) {
+      await showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('${widget.chatTitle} (${memberIds.length} members)'),
+          content: SizedBox(
+            width: 340,
+            height: 280,
+            child: ListView.builder(
+              itemCount: memberIds.length,
+              itemBuilder: (_, i) {
+                final uid = memberIds[i];
+                final u = userMap[uid];
+                final name = (u?['displayName'] as String?) ?? 'Member';
+                final isAdmin = admins.contains(uid);
+                return ListTile(
+                  leading: CircleAvatar(
+                    backgroundColor: const Color(0xFF2563EB),
+                    child: Text(_initialOf(name), style: const TextStyle(color: Colors.white)),
+                  ),
+                  title: Text(uid == myUid ? '$name (You)' : name),
+                  subtitle: Text((u?['about'] as String?) ?? ''),
+                  trailing: isAdmin ? const Text('Admin', style: TextStyle(color: Color(0xFF2563EB), fontWeight: FontWeight.w700)) : null,
+                  onTap: uid == myUid || u == null
+                      ? null
+                      : () async {
+                          Navigator.pop(ctx);
+                          final ids = [myUid, uid]..sort();
+                          final directId = ids.join('_');
+                          if (!widget.existingChatIds.contains(directId)) {
+                            await FirebaseFirestore.instance.collection('chats').doc(directId).set({
+                              'type': 'DIRECT',
+                              'participantIds': [myUid, uid],
+                              'adminIds': <String>[],
+                              'participantNames': {
+                                myUid: widget.currentUser['displayName'] ?? 'User',
+                                uid: name,
+                              },
+                              'lastMessagePreview': '',
+                              'lastMessageSenderId': '',
+                              'lastMessageType': 'TEXT',
+                              'lastMessageStatus': 'SENT',
+                              'lastMessageTime': DateTime.now().millisecondsSinceEpoch,
+                            }, SetOptions(merge: true));
+                          }
+                          if (!mounted) return;
+                          Navigator.pushReplacement(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => ChatScreen(
+                                chatId: directId,
+                                chatTitle: name,
+                                isGroup: false,
+                                currentUser: widget.currentUser,
+                                existingChatIds: widget.existingChatIds,
+                              ),
+                            ),
+                          );
+                        },
+                );
+              },
+            ),
+          ),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))],
+        ),
+      );
+    } else {
+      final otherUid = memberIds.firstWhere((id) => id != myUid, orElse: () => '');
+      final other = userMap[otherUid];
+      await showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text((other?['displayName'] as String?) ?? widget.chatTitle),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Email: ${(other?['email'] as String?) ?? 'Hidden'}', style: const TextStyle(fontSize: 13)),
+              const SizedBox(height: 8),
+              Text('About: ${(other?['about'] as String?) ?? "Hey there! I am using udu's chat."}'),
+            ],
+          ),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))],
+        ),
+      );
+    }
   }
 
   Future<void> _showMessageOptions(DocumentReference ref, Map<String, dynamic> m, bool isOut) async {
@@ -1112,6 +1477,7 @@ class _ChatScreenState extends State<ChatScreen> {
         ],
       ),
     );
+    ctrl.dispose();
     if (updated != null && updated.isNotEmpty) {
       await ref.update({'text': updated, 'edited': true});
     }
@@ -1124,7 +1490,19 @@ class _ChatScreenState extends State<ChatScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.chatTitle, style: const TextStyle(fontWeight: FontWeight.w700)),
+        title: GestureDetector(
+          onTap: _showChatInfoModal,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(widget.chatTitle, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 17)),
+              Text(
+                widget.isGroup ? 'Tap for group members' : 'Tap for profile',
+                style: TextStyle(fontSize: 11, color: Theme.of(context).colorScheme.onSurfaceVariant),
+              ),
+            ],
+          ),
+        ),
       ),
       body: Column(
         children: [
@@ -1143,6 +1521,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 }).toList();
 
                 return ListView.builder(
+                  controller: _scrollCtrl,
                   padding: const EdgeInsets.all(14),
                   itemCount: docs.length,
                   itemBuilder: (_, i) {
@@ -1163,6 +1542,7 @@ class _ChatScreenState extends State<ChatScreen> {
                             : (m['status'] == 'READ'
                                 ? ' • Seen'
                                 : (m['status'] == 'DELIVERED' ? ' • Delivered' : ' • Sent')));
+                    final isDeletedAll = m['deletedForEveryone'] == true;
 
                     return Dismissible(
                       key: ValueKey('swipe_${m['id']}'),
@@ -1188,7 +1568,7 @@ class _ChatScreenState extends State<ChatScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                if (m['replyToPreview'] != null)
+                                if (m['replyToPreview'] != null && !isDeletedAll)
                                   Container(
                                     margin: const EdgeInsets.only(bottom: 6),
                                     padding: const EdgeInsets.all(6),
@@ -1206,7 +1586,11 @@ class _ChatScreenState extends State<ChatScreen> {
                                   ),
                                 Text(
                                   (m['text'] as String?) ?? '',
-                                  style: TextStyle(color: isOut ? Colors.white : null, fontSize: 15),
+                                  style: TextStyle(
+                                    color: isOut ? (isDeletedAll ? Colors.white70 : Colors.white) : (isDeletedAll ? Colors.grey : null),
+                                    fontSize: 15,
+                                    fontStyle: isDeletedAll ? FontStyle.italic : FontStyle.normal,
+                                  ),
                                 ),
                                 const SizedBox(height: 4),
                                 Text(
@@ -1250,14 +1634,17 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
           if (_showEmoji)
             Container(
-              height: 180,
+              height: 200,
               color: Theme.of(context).cardColor,
               child: GridView.builder(
                 padding: const EdgeInsets.all(10),
                 gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 8),
                 itemCount: _emojis.length,
                 itemBuilder: (_, i) => InkWell(
-                  onTap: () => _msgCtrl.text += _emojis[i],
+                  onTap: () {
+                    _msgCtrl.text += _emojis[i];
+                    _msgCtrl.selection = TextSelection.fromPosition(TextPosition(offset: _msgCtrl.text.length));
+                  },
                   child: Center(child: Text(_emojis[i], style: const TextStyle(fontSize: 24))),
                 ),
               ),
