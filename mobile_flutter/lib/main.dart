@@ -102,6 +102,12 @@ class _AuthGateState extends State<AuthGate> {
       if (mounted) setState(() { _profile = null; _checking = false; });
       return;
     }
+    final isPasswordUser = user.providerData.any((p) => p.providerId == 'password');
+    if (isPasswordUser && !user.emailVerified) {
+      await FirebaseAuth.instance.signOut();
+      if (mounted) setState(() { _profile = null; _checking = false; });
+      return;
+    }
     final snap = await FirebaseFirestore.instance.collection('users').doc(user.uid).get();
     if (snap.exists && (snap.data()?['displayName'] as String?)?.isNotEmpty == true) {
       final data = {'uid': user.uid, ...snap.data()!};
@@ -241,11 +247,29 @@ class _SignInScreenState extends State<SignInScreen> {
           'displayName': userId,
           'displayNameLower': lower,
           'about': "Hey there! I am using udu's chat.",
-          'isOnline': true,
+          'isOnline': false,
           'lastSeenAt': DateTime.now().millisecondsSinceEpoch,
         }, SetOptions(merge: true));
+        await cred.user!.sendEmailVerification();
+        await FirebaseAuth.instance.signOut();
+        if (mounted) {
+          setState(() {
+            _isSignUp = false;
+            _info = 'Verification link sent to $email! Open your Gmail (check Spam too) & verify, then Log In.';
+          });
+        }
       } else {
-        await FirebaseAuth.instance.signInWithEmailAndPassword(email: email, password: pass);
+        final cred = await FirebaseAuth.instance.signInWithEmailAndPassword(email: email, password: pass);
+        await cred.user?.reload();
+        final current = FirebaseAuth.instance.currentUser;
+        if (current != null && !current.emailVerified) {
+          await current.sendEmailVerification().catchError((_) {});
+          await FirebaseAuth.instance.signOut();
+          if (mounted) {
+            setState(() => _error = 'Please verify your Gmail first! A new verification link was sent to $email.');
+          }
+          return;
+        }
       }
     } on FirebaseAuthException catch (e) {
       if (mounted) setState(() => _error = e.message ?? 'Authentication failed.');
