@@ -18,3 +18,6 @@ app/google-services.json
 *.keystore
 *.apk
 *.aab
+mobile_flutter/android/app/google-services.json
+mobile_flutter/build/
+mobile_flutter/.dart_tool/
